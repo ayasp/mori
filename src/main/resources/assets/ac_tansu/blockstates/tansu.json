@@ -1,0 +1,19 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "ac_tansu:block/tansu_obj"
+    },
+    "facing=east": {
+      "model": "ac_tansu:block/tansu_obj",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "ac_tansu:block/tansu_obj",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "ac_tansu:block/tansu_obj",
+      "y": 270
+    }
+  }
+}

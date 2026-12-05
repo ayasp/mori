@@ -1,0 +1,902 @@
+#ifdef __INTELLISENSE__
+#include "m_choice.h"
+
+#include "audio.h"
+#include "jsyswrap.h"
+#include "libultra/libultra.h"
+#include "m_common_data.h"
+#include "m_font.h"
+#include "m_msg.h"
+#include "sys_matrix.h"
+#endif
+
+extern mChoice_c* mChoice_Get_base_window_p() {
+    return &mMsg_Get_base_window_p()->choice_window;
+}
+
+static void mChoice_init(mChoice_c* choice, GAME* game) {
+    choice->center_x = 191.0f;
+    choice->center_y = 83.0f;
+    choice->text_color.r = 180;
+    choice->text_color.g = 150;
+    choice->text_color.b = 110;
+    choice->text_color.a = 255;
+    choice->text_scale_x = 1.0f;
+    choice->text_scale_y = 1.0f;
+    choice->text_x = 104.0f;
+    choice->text_y = 96.0f;
+    choice->scale_x = 1.0f;
+    choice->scale_y = 1.0f;
+    choice->data.choice_num = mChoice_CHOICE_NUM;
+    choice->selected_choice_idx = mChoice_CHOICE0;
+    choice->selected_choice_text_color.r = 120;
+    choice->selected_choice_text_color.g = 50;
+    choice->selected_choice_text_color.b = 50;
+    choice->selected_choice_text_color.a = 255;
+    choice->background_color.r = 0;
+    choice->background_color.g = 195;
+    choice->background_color.b = 185;
+    choice->background_color.a = 255;
+    choice->choice_automove_timer = 0.0f;
+    choice->_D4 = 232.0f;
+    choice->_D8 = 104.0f;
+    choice->scale = 0.0f;
+    choice->main_index = mChoice_MAIN_HIDE;
+    choice->requested_main_index = -1;
+    choice->window_visible_flag = FALSE;
+    choice->font_visible_flag = FALSE;
+    choice->choice_automove_type = mChoice_AUTOMOVE_STOPPED;
+    choice->choice_automove_timer = 0.0f; // duplicate set
+    choice->timer = 0.0f;
+    choice->no_b_flag = FALSE;
+    choice->no_close_flag = FALSE;
+}
+
+extern void mChoice_Change_request_main_index(mChoice_c* choice, int request_main_index) {
+    choice->requested_main_index = request_main_index;
+}
+
+extern int mChoice_check_main_index(mChoice_c* choice) {
+    return choice->main_index;
+}
+
+extern int mChoice_check_main_normal(mChoice_c* choice) {
+    if (mChoice_check_main_index(choice) == mChoice_MAIN_NORMAL) {
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+static void mChoice_Init_choice_data(mChoice_c* choice) {
+    choice->data.choice_num = 0;
+}
+
+static int mChoice_Add_choice_data(mChoice_c* choice, u8* str, int max_len) {
+    if (str != NULL && max_len > 0 && max_len <= mChoice_CHOICE_STRING_LEN) {
+        int num = choice->data.choice_num;
+
+        if (num < mChoice_CHOICE_NUM) {
+            int i;
+            int len = mMsg_Get_Length_String(str, max_len);
+            u8* dst = choice->data.strings[num];
+
+            for (i = 0; i < len; i++) {
+                *dst++ = *str++;
+            }
+
+            choice->data.string_lens[num] = len;
+            choice->data.choice_num++;
+            return num;
+        }
+    }
+
+    return -1;
+}
+
+extern void mChoice_Set_choice_data(mChoice_c* choice, u8* str0, int str0_len, u8* str1, int str1_len, u8* str2,
+                                    int str2_len, u8* str3, int str3_len, u8* str4, int str4_len, u8* str5,
+                                    int str5_len) {
+    mChoice_Init_choice_data(choice);
+
+    if (str0 != NULL && str0_len > 0 && str0_len <= mChoice_CHOICE_STRING_LEN) {
+        mChoice_Add_choice_data(choice, str0, str0_len);
+    }
+
+    if (str1 != NULL && str1_len > 0 && str1_len <= mChoice_CHOICE_STRING_LEN) {
+        mChoice_Add_choice_data(choice, str1, str1_len);
+    }
+
+    if (str2 != NULL && str2_len > 0 && str2_len <= mChoice_CHOICE_STRING_LEN) {
+        mChoice_Add_choice_data(choice, str2, str2_len);
+    }
+
+    if (str3 != NULL && str3_len > 0 && str3_len <= mChoice_CHOICE_STRING_LEN) {
+        mChoice_Add_choice_data(choice, str3, str3_len);
+    }
+
+    if (str4 != NULL && str4_len > 0 && str4_len <= mChoice_CHOICE_STRING_LEN) {
+        mChoice_Add_choice_data(choice, str4, str4_len);
+    }
+
+    if (str5 != NULL && str5_len > 0 && str5_len <= mChoice_CHOICE_STRING_LEN) {
+        mChoice_Add_choice_data(choice, str5, str5_len);
+    }
+}
+
+static int mChoice_Get_MaxStringDotWidth(mChoice_c* choice) {
+    int i;
+    int choice_num = choice->data.choice_num;
+    int max_width = 0;
+
+    for (i = 0; i < choice_num; i++) {
+        u8* str = choice->data.strings[i];
+        int len = choice->data.string_lens[i];
+        int width = mFont_GetStringWidth(str, len, TRUE);
+
+        if (width > max_width) {
+            max_width = width;
+        }
+    }
+
+    return max_width;
+}
+
+static int mChoice_Get_MaxStringDotHeight(mChoice_c* choice) {
+    return choice->data.choice_num * 16;
+}
+
+static void mChoice_Set_DisplayScaleAndDisplayPos(mChoice_c* choice) {
+    int dw = mChoice_Get_MaxStringDotWidth(choice);
+    f32 dotW = ((f32)dw - 24.0f) / 96.0f;
+    int dh = mChoice_Get_MaxStringDotHeight(choice);
+    f32 dotH = ((f32)dh - 32.0f) / 32.0f;
+    f32 scaleX = (dotW * 0.5833333730697632f) + (1.0f / 2.4f);
+    f32 scaleY = (dotH * 0.3142857f) + (0.6857143f);
+    int choice_num = choice->data.choice_num;
+    f32 tempDotH;
+
+    choice->scale_x = scaleX;
+    choice->scale_y = scaleY;
+    tempDotH = dotH * -20.057144f;
+    choice->text_x = (dotW * -48.0f) + 152.0f;
+
+    if (choice_num > 4) {
+        choice->text_y = tempDotH + 105.0f + (f32)(choice_num - 3) * 2.0f;
+    } else {
+        choice->text_y = tempDotH + 105.0f;
+    }
+
+    tempDotH = dotH * 20.057144f;
+    choice->center_x = 242.0f;
+    choice->center_x_begin = 242.0f;
+    choice->center_x_target = 242.0f + (dotW * -35.0f);
+
+    choice->center_y = 169.0f;
+    choice->center_y_begin = 169.0f;
+
+    if (choice_num > 4) {
+        choice->center_y_target = (169.0f + tempDotH) - (f32)(choice_num - 4) * 16.0f;
+    } else {
+        choice->center_y_target = 169.0f + tempDotH;
+    }
+}
+
+extern int mChoice_Get_ChoseNum(mChoice_c* choice) {
+    return choice->data.selected_choice_idx;
+}
+
+extern void mChoice_Clear_ChoseNum(mChoice_c* choice) {
+    choice->data.selected_choice_idx = -1;
+}
+
+static void mChoice_check_ct(mChoice_c* choice) {
+}
+
+#if VERSION != VER_GAFP01_00
+static void mChoice_Get_StringDataAddressAndSize(int idx, u32* addr, u32* size) {
+    mMsg_Get_BodyParam(Choice_table_rom_start, Choice_rom_start, idx, addr, size);
+}
+#endif
+
+static int mChoice_Put_String_PLAYER_NAME(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyPlayerName(data, idx, max_size, FALSE);
+}
+
+static int mChoice_Put_String_TALK_NAME(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyTalkName(actor, data, idx, max_size, FALSE);
+}
+
+static int mChoice_Put_String_TAIL(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyTail(actor, data, idx, max_size, FALSE);
+}
+
+static int mChoice_Put_String_YEAR(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyYear(data, idx, max_size);
+}
+
+static int mChoice_Put_String_MONTH(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyMonth(data, idx, max_size);
+}
+
+static int mChoice_Put_String_WEEK(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyWeek(data, idx, max_size);
+}
+
+static int mChoice_Put_String_DAY(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyDay(data, idx, max_size);
+}
+
+static int mChoice_Put_String_HOUR(u8* data, int idx, int max_size, ACTOR* actor) {
+    mMsg_Window_c* msg_p = mMsg_Get_base_window_p();
+    int hour = Common_Get(time.rtc_time.hour);
+
+    if (hour < 12) {
+        msg_p->status_flags |= mMsg_STATUS_FLAG_USE_AM;
+    } else {
+        msg_p->status_flags &= ~mMsg_STATUS_FLAG_USE_AM;
+    }
+
+    return mMsg_CopyHour(data, idx, max_size);
+}
+
+static int mChoice_Put_String_MIN(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyMin(data, idx, max_size);
+}
+
+static int mChoice_Put_String_SEC(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopySec(data, idx, max_size);
+}
+
+static int mChoice_Put_String_FREE(u8* data, int idx, int max_size, ACTOR* actor, int free_idx) {
+#if VERSION == VER_GAFP01_00
+    return mMsg_CopyFree(mMsg_Get_base_window_p(), free_idx, data, idx, max_size, mMsg_ARTICLE_DEFAULT, FALSE);
+#else
+    return mMsg_CopyFree(mMsg_Get_base_window_p(), free_idx, data, idx, max_size, mIN_ARTICLE_NUM, FALSE);
+#endif
+}
+
+static int mChoice_Put_String_FREE0(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR0);
+}
+
+static int mChoice_Put_String_FREE1(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR1);
+}
+
+static int mChoice_Put_String_FREE2(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR2);
+}
+
+static int mChoice_Put_String_FREE3(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR3);
+}
+
+static int mChoice_Put_String_FREE4(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR4);
+}
+
+static int mChoice_Put_String_FREE5(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR5);
+}
+
+static int mChoice_Put_String_FREE6(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR6);
+}
+
+static int mChoice_Put_String_FREE7(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR7);
+}
+
+static int mChoice_Put_String_FREE8(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR8);
+}
+
+static int mChoice_Put_String_FREE9(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR9);
+}
+
+static int mChoice_Put_String_FREE10(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR10);
+}
+
+static int mChoice_Put_String_FREE11(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR11);
+}
+
+static int mChoice_Put_String_FREE12(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR12);
+}
+
+static int mChoice_Put_String_FREE13(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR13);
+}
+
+static int mChoice_Put_String_FREE14(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR14);
+}
+
+static int mChoice_Put_String_FREE15(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR15);
+}
+
+static int mChoice_Put_String_FREE16(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR16);
+}
+
+static int mChoice_Put_String_FREE17(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR17);
+}
+
+static int mChoice_Put_String_FREE18(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR18);
+}
+
+static int mChoice_Put_String_FREE19(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE(data, idx, max_size, actor, mMsg_FREE_STR19);
+}
+
+static int mChoice_Put_String_DETERMINATION(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyDetermination(mMsg_Get_base_window_p(), data, idx, max_size);
+}
+
+static int mChoice_Put_String_COUNTRY_NAME(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyCountryName(data, idx, max_size, FALSE);
+}
+
+static int mChoice_Put_String_RAMDOM_NUMBER2(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyRamdomNumber2(data, idx, max_size);
+}
+
+static int mChoice_Put_String_ITEM(u8* data, int idx, int max_size, ACTOR* actor, int item_idx) {
+#if VERSION == VER_GAFP01_00
+    return mMsg_CopyItem(mMsg_Get_base_window_p(), item_idx, data, idx, max_size, mMsg_ARTICLE_DEFAULT, FALSE);
+#else
+    return mMsg_CopyItem(mMsg_Get_base_window_p(), item_idx, data, idx, max_size, mIN_ARTICLE_NUM, FALSE);
+#endif
+}
+
+static int mChoice_Put_String_ITEM0(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM(data, idx, max_size, actor, mMsg_ITEM_STR0);
+}
+
+static int mChoice_Put_String_ITEM1(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM(data, idx, max_size, actor, mMsg_ITEM_STR1);
+}
+
+static int mChoice_Put_String_ITEM2(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM(data, idx, max_size, actor, mMsg_ITEM_STR2);
+}
+
+static int mChoice_Put_String_ITEM3(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM(data, idx, max_size, actor, mMsg_ITEM_STR3);
+}
+
+static int mChoice_Put_String_ITEM4(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM(data, idx, max_size, actor, mMsg_ITEM_STR4);
+}
+
+static int mChoice_Put_String_ISLAND_NAME(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyIslandName(data, idx, max_size, FALSE);
+}
+
+static int mChoice_Put_String_AMPM(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyAmPm(mMsg_Get_base_window_p(), data, idx, max_size);
+}
+
+typedef int (*mChoice_PUT_STRING_PROC)(u8*, int, int, ACTOR*);
+
+#if VERSION == VER_GAFP01_00
+static int mChoice_ContPut_String(u8* data, int idx, int max_size, ACTOR* actor) {
+#else
+static int mChoice_Put_String(u8* data, int idx, int max_size, ACTOR* actor) {
+#endif
+    static const mChoice_PUT_STRING_PROC proc[mFont_CONT_CODE_NUM] = {
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        &mChoice_Put_String_PLAYER_NAME,
+        &mChoice_Put_String_TALK_NAME,
+        &mChoice_Put_String_TAIL,
+        &mChoice_Put_String_YEAR,
+        &mChoice_Put_String_MONTH,
+        &mChoice_Put_String_WEEK,
+        &mChoice_Put_String_DAY,
+        &mChoice_Put_String_HOUR,
+        &mChoice_Put_String_MIN,
+        &mChoice_Put_String_SEC,
+        &mChoice_Put_String_FREE0,
+        &mChoice_Put_String_FREE1,
+        &mChoice_Put_String_FREE2,
+        &mChoice_Put_String_FREE3,
+        &mChoice_Put_String_FREE4,
+        &mChoice_Put_String_FREE5,
+        &mChoice_Put_String_FREE6,
+        &mChoice_Put_String_FREE7,
+        &mChoice_Put_String_FREE8,
+        &mChoice_Put_String_FREE9,
+        &mChoice_Put_String_DETERMINATION,
+        &mChoice_Put_String_COUNTRY_NAME,
+        &mChoice_Put_String_RAMDOM_NUMBER2,
+        &mChoice_Put_String_ITEM0,
+        &mChoice_Put_String_ITEM1,
+        &mChoice_Put_String_ITEM2,
+        &mChoice_Put_String_ITEM3,
+        &mChoice_Put_String_ITEM4,
+        &mChoice_Put_String_FREE10,
+        &mChoice_Put_String_FREE11,
+        &mChoice_Put_String_FREE12,
+        &mChoice_Put_String_FREE13,
+        &mChoice_Put_String_FREE14,
+        &mChoice_Put_String_FREE15,
+        &mChoice_Put_String_FREE16,
+        &mChoice_Put_String_FREE17,
+        &mChoice_Put_String_FREE18,
+        &mChoice_Put_String_FREE19,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        &mChoice_Put_String_ISLAND_NAME,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        &mChoice_Put_String_AMPM,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+    };
+
+    int type = data[idx + 1];
+
+    if (type >= 0 && type < mFont_CONT_CODE_NUM && proc[type] != NULL) {
+        return (*proc[type])(data, idx, max_size, actor);
+    }
+
+    return max_size;
+}
+
+#if VERSION == VER_GAFP01_00
+static int mChoice_Str_PlayerName(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_PLAYER_NAME(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_NpcName(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_TALK_NAME(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Tail(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_TAIL(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Determination(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_DETERMINATION(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_CountryName(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_COUNTRY_NAME(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_IslandName(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ISLAND_NAME(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Year(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_YEAR(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Mounth(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_MONTH(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Week(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_WEEK(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Day(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_DAY(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Hour(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_HOUR(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Min(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_MIN(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Sec(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_SEC(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_RandomNum(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_RAMDOM_NUMBER2(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_AmPm(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_AMPM(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free0(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE0(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free1(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE1(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free2(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE2(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free3(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE3(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free4(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE4(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free5(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE5(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free6(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE6(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free7(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE7(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free8(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE8(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free9(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE9(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free10(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE10(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free11(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE11(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free12(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE12(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free13(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE13(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free14(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE14(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free15(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE15(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free16(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE16(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free17(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE17(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free18(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE18(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Free19(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_FREE19(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Item0(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM0(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Item1(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM1(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Item2(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM2(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Item3(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM3(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_Item4(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Put_String_ITEM4(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_OwnIslandName(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyOwnIslandName(data, idx, max_size, FALSE);
+}
+
+static int mChoice_Str_PlClothType(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyPlClothType(data, idx, max_size, FALSE);
+}
+
+static int mChoice_Str_TruthTail(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mChoice_Str_Tail(data, idx, max_size, actor);
+}
+
+static int mChoice_Str_CountryNameKana(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_CopyCountryName(data, idx, max_size, FALSE);
+}
+
+static int mMsgTag_Grm_InflectPl(u8* data, int idx, int max_size, ACTOR* actor) {
+    return mMsg_InflectGender(data, idx, max_size, Now_Private->gender != mPr_SEX_MALE);
+}
+
+static int mChoice_TagPut_String(u8* data, int* idx, int max_size, ACTOR* actor) {
+    static const mChoice_PUT_STRING_PROC str_proc[mFont_TAG_STR_NUM] = {
+        &mChoice_Str_PlayerName,
+        &mChoice_Str_NpcName,
+        &mChoice_Str_Tail,
+        &mChoice_Str_Determination,
+        NULL,
+        &mChoice_Str_CountryName,
+        &mChoice_Str_IslandName,
+        &mChoice_Str_Year,
+        &mChoice_Str_Mounth,
+        &mChoice_Str_Week,
+        &mChoice_Str_Day,
+        &mChoice_Str_Hour,
+        &mChoice_Str_Min,
+        &mChoice_Str_Sec,
+        &mChoice_Str_RandomNum,
+        &mChoice_Str_AmPm,
+        NULL,
+        NULL,
+        &mChoice_Str_Free0,
+        &mChoice_Str_Free1,
+        &mChoice_Str_Free2,
+        &mChoice_Str_Free3,
+        &mChoice_Str_Free4,
+        &mChoice_Str_Free5,
+        &mChoice_Str_Free6,
+        &mChoice_Str_Free7,
+        &mChoice_Str_Free8,
+        &mChoice_Str_Free9,
+        &mChoice_Str_Free10,
+        &mChoice_Str_Free11,
+        &mChoice_Str_Free12,
+        &mChoice_Str_Free13,
+        &mChoice_Str_Free14,
+        &mChoice_Str_Free15,
+        &mChoice_Str_Free16,
+        &mChoice_Str_Free17,
+        &mChoice_Str_Free18,
+        &mChoice_Str_Free19,
+        &mChoice_Str_Item0,
+        &mChoice_Str_Item1,
+        &mChoice_Str_Item2,
+        &mChoice_Str_Item3,
+        &mChoice_Str_Item4,
+        NULL,
+        NULL,
+        NULL,
+        &mChoice_Str_OwnIslandName,
+        &mChoice_Str_PlClothType,
+        NULL,
+        NULL,
+        &mChoice_Str_TruthTail,
+        &mChoice_Str_CountryNameKana,
+    };
+
+    static const mChoice_PUT_STRING_PROC grm_proc[] = {
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, &mMsgTag_Grm_InflectPl, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+    };
+
+    u8* str = data + *idx;
+    int group;
+    int id;
+    mChoice_PUT_STRING_PROC put_proc;
+
+    group = mFont_Get_TagGroup(str);
+    id = mFont_Get_TagId(str);
+    mFont_Get_TagSize(str); // @unused
+    put_proc = NULL;
+
+    if (group == mFont_TAG_GROUP_STR) {
+        put_proc = str_proc[id];
+    } else if (group == mFont_TAG_GROUP_GRM) {
+        put_proc = grm_proc[id];
+    }
+
+    if (put_proc != NULL) {
+        return (*put_proc)(data, *idx, max_size, actor);
+    } else {
+        *idx += mFont_Get_TagSize(str);
+    }
+
+    return max_size;
+}
+#endif
+
+#if VERSION == VER_GAFP01_00
+static void mChoice_Change_ControlCode(u8* data, int max_size, ACTOR* actor) {
+    int new_max_idx = max_size;
+    int idx = 0;
+
+    while (idx < new_max_idx) {
+        if (data[idx] == CHAR_CONTROL_CODE) {
+            new_max_idx = mChoice_ContPut_String(data, idx, new_max_idx, actor);
+        } else if (data[idx] == CHAR_MESSAGE_TAG) {
+            new_max_idx = mChoice_TagPut_String(data, &idx, new_max_idx, actor);
+        } else {
+            idx++;
+        }
+    }
+}
+#else
+static void mChoice_Change_ControlCode(u8* data, int max_size, ACTOR* actor) {
+    u8* src_p = data;
+    int new_max_size = max_size;
+    int idx = 0;
+    u8 code;
+
+    while (idx < new_max_size) {
+        code = *src_p;
+
+        if (code == CHAR_CONTROL_CODE) {
+            new_max_size = mChoice_Put_String(data, idx, new_max_size, actor);
+        } else {
+            idx++;
+            src_p++;
+        }
+    }
+}
+#endif
+
+#if VERSION == VER_GAFP01_00
+extern void mChoice_Load_ChoseStringFromRom(mChoice_c* choice, u8* str, int str_no, ACTOR* actor) {
+    mMsg_bmg_info_c bmg_info;
+    u8 chose_str[216];
+
+    mem_clear(chose_str, sizeof(chose_str), CHAR_SPACE);
+    mMsgLoad_bmg_init(&bmg_info, Choice_rom_start, str_no, chose_str, sizeof(chose_str));
+    mMsgLoad_bmg_load(&bmg_info);
+    mChoice_Change_ControlCode(chose_str, sizeof(chose_str), actor);
+    bcopy(chose_str, str, mChoice_CHOICE_STRING_LEN);
+}
+#else
+extern void mChoice_Load_ChoseStringFromRom(mChoice_c* choice, u8* str, int str_no, ACTOR* actor) {
+    if (str_no >= 0 && str_no < mChoice_SELECT_STR_NUM) {
+        u32 addr;
+        u32 size;
+
+        mChoice_Get_StringDataAddressAndSize(str_no, &addr, &size);
+
+        if (size == 0) {
+            mem_clear(str, mChoice_CHOICE_STRING_LEN, CHAR_SPACE);
+        } else if (addr != 0) {
+            static u8 buff[80] ATTRIBUTE_ALIGN(32);
+            u32 align_addr = ALIGN_PREV(addr, 32);
+            u32 ofs = addr - align_addr;
+            u32 align_size = ALIGN_NEXT(ofs + size, 32);
+            int max;
+            int i;
+            u8* dst_p;
+            u8* src_p;
+
+            _JW_GetResourceAram(align_addr, buff, align_size);
+
+            max = mChoice_CHOICE_STRING_LEN;
+            if (size < mChoice_CHOICE_STRING_LEN) {
+                max = size;
+            }
+
+            src_p = &buff[ofs];
+            dst_p = str;
+
+            /* Copy string from the temp aligned buffer to the destination */
+            for (i = 0; i < max; i++) {
+                *dst_p++ = *src_p++;
+            }
+
+            /* Fill remaining space with space characters */
+            for (i; i < mChoice_CHOICE_STRING_LEN; i++) {
+                *dst_p++ = CHAR_SPACE;
+            }
+
+            /* Process any control codes */
+            mChoice_Change_ControlCode(str, mChoice_CHOICE_STRING_LEN, actor);
+        }
+    }
+}
+#endif
+
+extern void mChoice_no_b_set(mChoice_c* choice) {
+    choice->no_b_flag = TRUE;
+}
+
+extern void mChoice_no_b_close_set(mChoice_c* choice) {
+    choice->no_b_flag = TRUE;
+    choice->no_close_flag = TRUE;
+}

@@ -1,0 +1,5 @@
+{
+  "loader": "neoforge:obj",
+  "model": "ac_tansu:models/block/tansu.obj",
+  "flip_v": true
+}
